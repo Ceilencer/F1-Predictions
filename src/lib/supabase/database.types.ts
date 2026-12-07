@@ -171,6 +171,24 @@ export interface Database {
         };
         Relationships: [];
       };
+      race_reveals: {
+        Row: {
+          user_id: string;
+          race_weekend_id: string;
+          revealed_at: string;
+        };
+        Insert: {
+          user_id: string;
+          race_weekend_id: string;
+          revealed_at?: string;
+        };
+        Update: {
+          user_id?: string;
+          race_weekend_id?: string;
+          revealed_at?: string;
+        };
+        Relationships: [];
+      };
       race_results: {
         Row: {
           id: string;

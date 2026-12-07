@@ -3,20 +3,16 @@
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import type { Database, Json } from "@/lib/supabase/database.types";
-import { jolpicaBaseUrl } from "@/lib/jolpica";
+import {
+  jolpicaBaseUrl,
+  toResultEntries,
+  type JolpicaResultRow,
+  type ResultEntry,
+} from "@/lib/jolpica";
 
 // ── Jolpica Ergast API types ───────────────────────────────────────────────
 
-interface JolpicaDriver {
-  code: string;
-  givenName: string;
-  familyName: string;
-}
-interface JolpicaResult {
-  position: string;
-  grid?: string;
-  Driver: JolpicaDriver;
-}
+type JolpicaResult = JolpicaResultRow;
 interface JolpicaRace {
   Results?: JolpicaResult[];
   QualifyingResults?: JolpicaResult[];
@@ -28,11 +24,7 @@ interface JolpicaResponse {
 
 // ── Exported types ─────────────────────────────────────────────────────────
 
-export interface ResultEntry {
-  pos: number;
-  code: string;
-  name: string;
-}
+export type { ResultEntry };
 
 /**
  * Describes how much data was available when the sync ran.
@@ -73,15 +65,7 @@ async function requireAdmin() {
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
-function toEntries(raw: JolpicaResult[]): ResultEntry[] {
-  return raw
-    .map((r) => ({
-      pos: parseInt(r.position),
-      code: r.Driver.code,
-      name: `${r.Driver.givenName} ${r.Driver.familyName}`,
-    }))
-    .sort((a, b) => a.pos - b.pos);
-}
+const toEntries = toResultEntries;
 
 /**
  * Derive the sprint qualifying order from sprint race grid positions.

@@ -1,44 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import type { Json } from "@/lib/supabase/database.types";
-import { jolpicaBaseUrl } from "@/lib/jolpica";
+import { jolpicaBaseUrl, toResultEntries, type JolpicaResultRow, type ResultEntry } from "@/lib/jolpica";
 
 // ── Jolpica API types ──────────────────────────────────────────────────────────
 
-interface JolpicaDriver {
-  code: string;
-  givenName: string;
-  familyName: string;
-}
-interface JolpicaResult {
-  position: string;
-  grid?: string;
-  Driver: JolpicaDriver;
-}
 interface JolpicaRace {
-  Results?: JolpicaResult[];
-  QualifyingResults?: JolpicaResult[];
-  SprintResults?: JolpicaResult[];
+  Results?: JolpicaResultRow[];
+  QualifyingResults?: JolpicaResultRow[];
+  SprintResults?: JolpicaResultRow[];
 }
 interface JolpicaResponse {
   MRData: { RaceTable: { Races: JolpicaRace[] } };
 }
 
-interface ResultEntry {
-  pos: number;
-  code: string;
-  name: string;
-}
-
-function toEntries(raw: JolpicaResult[]): ResultEntry[] {
-  return raw
-    .map((r) => ({
-      pos: parseInt(r.position),
-      code: r.Driver.code,
-      name: `${r.Driver.givenName} ${r.Driver.familyName}`,
-    }))
-    .sort((a, b) => a.pos - b.pos);
-}
+const toEntries = toResultEntries;
 
 // ── Cron handler ───────────────────────────────────────────────────────────────
 //

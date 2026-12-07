@@ -216,6 +216,15 @@ export default async function DashboardPage() {
                 {hasSubmitted ? "Submitted" : isLocked ? "No submission" : "Not submitted"}
               </div>
 
+              {currentRace.results_synced && (
+                <Link
+                  href={`/history/${currentRace.id}`}
+                  className="px-4 py-2 bg-white/5 hover:bg-white/10 border border-white/10 text-white text-sm font-medium rounded-lg transition-colors min-h-[44px] flex items-center"
+                >
+                  See what happened →
+                </Link>
+              )}
+
               {!isLocked && (
                 <Link
                   href="/predict"

@@ -1,185 +1,26 @@
 import { redirect, notFound } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
-import { getWeekendDriverMap, getTeamMap, resolveDriver, resolveTeam } from "@/lib/grid";
-import type { DriverMap, TeamMap } from "@/lib/grid";
+import { getWeekendDriverMap, getTeamMap } from "@/lib/grid";
+import { fetchGridAndStatus, type ResultEntry } from "@/lib/jolpica";
+import type { Json } from "@/lib/supabase/database.types";
+import RevealButton from "./RevealButton";
+import { AtAGlance, GridToFinish, Scorecard, SectionLabel, buildCategories } from "./recap";
 
-// ── Jolpica API types ─────────────────────────────────────────────────────────
-
-interface JolpicaResult {
-  position: string;
-  Driver: { code: string; familyName: string; givenName: string };
-  Constructor: { name: string };
-}
-interface JolpicaRace {
-  Results?: JolpicaResult[];
-  QualifyingResults?: JolpicaResult[];
-}
-interface JolpicaData {
-  MRData: { RaceTable: { Races: JolpicaRace[] } };
+function asEntries(json: Json | null | undefined): ResultEntry[] {
+  return Array.isArray(json) ? (json as unknown as ResultEntry[]) : [];
 }
 
-async function fetchResults(season: number, round: number) {
-  try {
-    const base = `https://api.jolpi.ca/ergast/f1/${season}/${round}`;
-    const [raceRes, qualRes] = await Promise.all([
-      fetch(`${base}/results.json`, { next: { revalidate: 3600 } }),
-      fetch(`${base}/qualifying.json`, { next: { revalidate: 3600 } }),
-    ]);
-    if (!raceRes.ok || !qualRes.ok) return null;
-    const race: JolpicaData = await raceRes.json();
-    const qual: JolpicaData = await qualRes.json();
-    return {
-      raceResults: race.MRData.RaceTable.Races[0]?.Results ?? [],
-      qualResults: qual.MRData.RaceTable.Races[0]?.QualifyingResults ?? [],
-    };
-  } catch {
-    return null;
-  }
+/** Fill in grid/status for results stored before we kept them. */
+function enrich(entries: ResultEntry[], extra: Map<string, { grid?: number; status?: string }>) {
+  if (entries.length === 0 || entries.some((e) => e.grid !== undefined) || extra.size === 0) return entries;
+  return entries.map((e) => ({ ...e, ...extra.get(e.code) }));
 }
 
-// ── helpers ──────────────────────────────────────────────────────────────────
+const ordinal = (n: number) => `P${n}`;
 
-function ScoreBadge({ correct }: { correct: boolean | null }) {
-  if (correct === true)
-    return (
-      <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-green-500/15 text-green-400 text-xs font-bold">
-        ✓
-      </span>
-    );
-  if (correct === false)
-    return (
-      <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-red-500/10 text-red-400 text-xs font-bold">
-        ✗
-      </span>
-    );
-  return (
-    <span className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-white/5 text-muted text-xs">
-      —
-    </span>
-  );
-}
-
-function DriverTag({
-  code,
-  driverMap,
-  teamMap,
-}: {
-  code: string;
-  driverMap: DriverMap;
-  teamMap: TeamMap;
-}) {
-  const driver = resolveDriver(driverMap, code);
-  const team = !driver ? resolveTeam(teamMap, code) : null;
-  const colour = driver?.team?.colour ?? team?.colour ?? "#6b7280";
-  return (
-    <span className="inline-flex items-center gap-1">
-      <span
-        className="w-1 h-4 rounded-full shrink-0"
-        style={{ backgroundColor: colour }}
-      />
-      <span className="font-mono text-sm text-white">{code}</span>
-    </span>
-  );
-}
-
-function ResultsConnector({
-  qualResults,
-  raceResults,
-  driverMap,
-  teamMap,
-}: {
-  qualResults: JolpicaResult[];
-  raceResults: JolpicaResult[];
-  driverMap: DriverMap;
-  teamMap: TeamMap;
-}) {
-  const ROW_H = 28;
-  const totalHeight = Math.max(qualResults.length, raceResults.length) * ROW_H;
-  const racePosMap = new Map(raceResults.map((r, i) => [r.Driver.code, i]));
-
-  return (
-    <div>
-      <div className="grid grid-cols-[auto_1fr_auto] mb-2">
-        <p className="text-xs text-muted">Qualifying</p>
-        <div />
-        <p className="text-xs text-muted">Race</p>
-      </div>
-      <div className="grid grid-cols-[auto_1fr_auto] items-start">
-        {/* Qualifying column */}
-        <div>
-          {qualResults.map((r) => (
-            <div key={r.position} style={{ height: ROW_H }} className="flex items-center gap-2 text-sm">
-              <span className="text-muted w-4 text-right shrink-0">{r.position}</span>
-              <DriverTag code={r.Driver.code} driverMap={driverMap} teamMap={teamMap} />
-            </div>
-          ))}
-        </div>
-
-        {/* SVG connector — fills remaining space between columns */}
-        <svg
-          width="100%"
-          height={totalHeight}
-          viewBox={`0 0 10 ${totalHeight}`}
-          preserveAspectRatio="none"
-        >
-          {qualResults.map((r, qualIdx) => {
-            const raceIdx = racePosMap.get(r.Driver.code);
-            if (raceIdx === undefined) return null;
-            const driver = resolveDriver(driverMap, r.Driver.code);
-            const color = driver?.team?.colour ?? "#6b7280";
-            const y1 = qualIdx * ROW_H + ROW_H / 2;
-            const y2 = raceIdx * ROW_H + ROW_H / 2;
-            return (
-              <path
-                key={r.Driver.code}
-                d={`M 0,${y1} C 5,${y1} 5,${y2} 10,${y2}`}
-                fill="none"
-                stroke={color}
-                strokeWidth={1.5}
-                strokeOpacity={0.5}
-                vectorEffect="non-scaling-stroke"
-              />
-            );
-          })}
-        </svg>
-
-        {/* Race column */}
-        <div>
-          {raceResults.map((r) => (
-            <div key={r.position} style={{ height: ROW_H }} className="flex items-center gap-2 text-sm">
-              <span className="text-muted w-4 text-right shrink-0">{r.position}</span>
-              <DriverTag code={r.Driver.code} driverMap={driverMap} teamMap={teamMap} />
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const CATEGORY_LABELS: Record<string, string> = {
-  sprint_pole: "Spr Pole",
-  sprint_winner: "Spr Win",
-  pole_position: "Pole",
-  top3_p1: "P1",
-  top3_p2: "P2",
-  top3_p3: "P3",
-  biggest_surprise: "Surprise",
-  biggest_flop: "Flop",
-  crazy_prediction: "Wildcard",
-  p_what_driver: "P What?",
-};
-
-// ── page ─────────────────────────────────────────────────────────────────────
-
-export default async function RaceDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+export default async function RaceRecapPage({ params }: { params: Promise<{ id: string }> }) {
   const supabase = await createClient();
-
   const {
     data: { user },
   } = await supabase.auth.getUser();
@@ -187,37 +28,75 @@ export default async function RaceDetailPage({
 
   const { id } = await params;
 
-  const [{ data: raceWeekend }, { data: predictions }, { data: profiles }, { data: scores }] =
-    await Promise.all([
-      supabase.from("race_weekends").select("*").eq("id", id).maybeSingle(),
-      supabase.from("predictions").select("*").eq("race_weekend_id", id),
-      supabase.from("profiles").select("*"),
-      supabase.from("scores").select("*").eq("race_weekend_id", id),
-    ]);
+  const [
+    { data: raceWeekend },
+    { data: predictions },
+    { data: profiles },
+    { data: scores },
+    { data: stored },
+    { data: reveal },
+  ] = await Promise.all([
+    supabase.from("race_weekends").select("*").eq("id", id).maybeSingle(),
+    supabase.from("predictions").select("*").eq("race_weekend_id", id),
+    supabase.from("profiles").select("id, display_name"),
+    supabase.from("scores").select("*").eq("race_weekend_id", id),
+    supabase.from("race_results").select("*").eq("race_weekend_id", id).maybeSingle(),
+    supabase.from("race_reveals").select("revealed_at").eq("race_weekend_id", id).eq("user_id", user.id).maybeSingle(),
+  ]);
 
   if (!raceWeekend) notFound();
 
-  // Resolve driver/team picks against this weekend's frozen grid snapshot.
-  const [driverMap, teamMap] = await Promise.all([
-    getWeekendDriverMap(id),
-    getTeamMap(),
-  ]);
+  const locked = new Date(raceWeekend.qualifying_deadline) <= new Date();
+  const preds = locked ? predictions ?? [] : (predictions ?? []).filter((p) => p.user_id === user.id);
+  const names = Object.fromEntries((profiles ?? []).map((p) => [p.id, p.display_name || "Unknown"]));
 
-  // Only fetch actual results if the race is synced
-  const actualResults = raceWeekend.results_synced
-    ? await fetchResults(raceWeekend.season, raceWeekend.round)
-    : null;
+  const qualifying = asEntries(stored?.qualifying);
+  let race = asEntries(stored?.race);
+  let sprintRace = asEntries(stored?.sprint_race);
+  const sprintQualifying = asEntries(stored?.sprint_qualifying);
+  const hasResults = qualifying.length + race.length + sprintRace.length > 0;
+  const revealed = !!reveal;
+  const showResults = hasResults && revealed;
 
-  const profileMap = Object.fromEntries(
-    (profiles ?? []).map((p) => [p.id, p.display_name])
-  );
-  const scoreMap = Object.fromEntries(
-    (scores ?? []).map((s) => [s.user_id, s])
-  );
+  const [driverMap, teamMap] = await Promise.all([getWeekendDriverMap(id), getTeamMap()]);
+
+  if (showResults && (race.length || sprintRace.length)) {
+    const extra = await fetchGridAndStatus(raceWeekend);
+    race = enrich(race, extra.race);
+    sprintRace = enrich(sprintRace, extra.sprint);
+  }
+
+  const at = (list: ResultEntry[], pos: number) => list.find((e) => e.pos === pos);
+  const pole = at(qualifying, 1)?.code ?? "";
+  const [p1, p2, p3] = [1, 2, 3].map((n) => at(race, n)?.code ?? "");
+  const pWhat = at(race, raceWeekend.p_what_position)?.code ?? "";
+  const sprintPole = at(sprintQualifying, 1)?.code ?? "";
+  const sprintWinner = at(sprintRace, 1)?.code ?? "";
+
+  const categories = buildCategories({
+    isSprint: raceWeekend.is_sprint_weekend,
+    pWhatPosition: raceWeekend.p_what_position,
+    pole,
+    p1,
+    p2,
+    p3,
+    pWhat,
+    sprintPole,
+    sprintWinner,
+  });
+
+  const allScores = scores ?? [];
+  const hits = (key: string): [number, number] => {
+    const c = categories.find((x) => x.key === key)!;
+    return [preds.filter((p) => c.correct(allScores.find((s) => s.user_id === p.user_id)) === true).length, preds.length];
+  };
+  const startedFrom = (code: string) => {
+    const g = race.find((e) => e.code === code)?.grid;
+    return g === undefined ? undefined : g === 0 ? "from the pit lane" : `from ${ordinal(g)}`;
+  };
 
   return (
     <div className="space-y-6">
-      {/* Back link */}
       <Link href="/history" className="inline-flex items-center gap-1 text-sm text-muted hover:text-white transition-colors">
         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
@@ -225,115 +104,135 @@ export default async function RaceDetailPage({
         Race History
       </Link>
 
-      {/* Race header */}
-      <div>
-        <p className="text-xs text-muted uppercase tracking-widest font-semibold">
-          Round {raceWeekend.round} · {raceWeekend.season}
-        </p>
-        <h1 className="text-2xl font-bold text-white mt-1">{raceWeekend.race_name}</h1>
-        <p className="text-sm text-muted mt-1">
-          P What? position: <span className="text-accent font-bold">P{raceWeekend.p_what_position}</span>
-        </p>
+      {/* Header */}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <p className="text-xs text-muted uppercase tracking-widest font-semibold">
+            Round {raceWeekend.round} · {raceWeekend.season}
+            {raceWeekend.is_sprint_weekend && " · Sprint weekend"}
+          </p>
+          <h1 className="text-2xl font-bold text-white mt-1">{raceWeekend.race_name}</h1>
+          <p className="text-sm text-muted mt-1">
+            P What? position: <span className="text-accent font-bold">P{raceWeekend.p_what_position}</span>
+          </p>
+        </div>
+        {showResults && (
+          <RevealButton
+            raceWeekendId={id}
+            reveal={false}
+            className="text-xs text-muted hover:text-white border border-white/10 hover:border-white/30 rounded-lg px-3 py-2 transition-colors"
+          >
+            Hide results again
+          </RevealButton>
+        )}
       </div>
 
-      {/* Actual results */}
-      {actualResults && (
-        <div className="bg-surface rounded-2xl border border-white/5 p-5">
-          <p className="text-xs font-semibold text-muted uppercase tracking-widest mb-4">Actual Results</p>
-          <ResultsConnector
-            qualResults={actualResults.qualResults}
-            raceResults={actualResults.raceResults}
-            driverMap={driverMap}
-            teamMap={teamMap}
-          />
-          {/* P What actual */}
-          {(() => {
-            const pWhatDriver = actualResults.raceResults.find(
-              (r) => parseInt(r.position) === raceWeekend.p_what_position
-            );
-            return pWhatDriver ? (
-              <div className="mt-4 pt-4 border-t border-white/5 flex items-center gap-2 text-sm">
-                <span className="text-muted">P{raceWeekend.p_what_position} was:</span>
-                <DriverTag code={pWhatDriver.Driver.code} driverMap={driverMap} teamMap={teamMap} />
-              </div>
-            ) : null;
-          })()}
+      {/* Spoiler gate */}
+      {hasResults && !revealed && (
+        <div className="relative overflow-hidden rounded-2xl border border-accent/30 bg-gradient-to-br from-accent/20 via-surface to-surface p-6 sm:p-8 text-center">
+          <div className="mx-auto h-12 w-12 rounded-full bg-accent/15 border border-accent/30 flex items-center justify-center mb-4">
+            <svg className="w-6 h-6 text-accent" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88" />
+            </svg>
+          </div>
+          <h2 className="text-xl font-bold text-white">Did you watch the {raceWeekend.race_name}?</h2>
+          <p className="text-sm text-muted mt-2 max-w-md mx-auto">
+            Results, points and who got what right are hidden so nothing gets spoiled. Everyone&apos;s picks are below.
+          </p>
+          <div className="mt-5 flex flex-col sm:flex-row items-center justify-center gap-3">
+            <RevealButton
+              raceWeekendId={id}
+              reveal
+              className="min-h-[44px] px-5 rounded-lg bg-accent hover:bg-accent-hover text-white text-sm font-semibold transition-colors"
+            >
+              Yes, show me what happened
+            </RevealButton>
+            <Link href="/history" className="text-sm text-muted hover:text-white px-3 py-2">
+              Not yet
+            </Link>
+          </div>
+          <p className="text-[11px] text-muted mt-4">We&apos;ll remember your choice on every device.</p>
         </div>
       )}
 
-      {/* Per-user predictions */}
-      {predictions && predictions.length > 0 ? (
-        <div className="space-y-3">
-          <p className="text-xs font-semibold text-muted uppercase tracking-widest">Predictions</p>
-          {predictions.map((pred) => {
-            const score = scoreMap[pred.user_id];
-            const name = profileMap[pred.user_id] ?? "Unknown";
-            const totalPoints = score?.total_points ?? null;
+      {!hasResults && locked && (
+        <div className="bg-surface rounded-2xl border border-white/5 p-4 text-sm text-muted">
+          Results aren&apos;t in yet — they&apos;ll appear here (behind a spoiler check) once the race is synced.
+        </div>
+      )}
 
-            return (
-              <div
-                key={pred.user_id}
-                className="bg-surface rounded-2xl border border-white/5 overflow-hidden"
-              >
-                {/* User header */}
-                <div className="flex items-center justify-between px-4 py-3 border-b border-white/5">
-                  <p className="font-semibold text-white text-sm">
-                    {name}
-                    {pred.user_id === user.id && (
-                      <span className="ml-2 text-xs text-accent">you</span>
-                    )}
-                  </p>
-                  {totalPoints !== null ? (
-                    <span className="text-sm font-bold text-accent">{totalPoints} pts</span>
-                  ) : (
-                    <span className="text-xs text-muted">Not scored</span>
-                  )}
-                </div>
+      {/* At a glance */}
+      {showResults && (
+        <div>
+          <SectionLabel>What happened</SectionLabel>
+          <AtAGlance
+            driverMap={driverMap}
+            teamMap={teamMap}
+            items={[
+              ...(raceWeekend.is_sprint_weekend
+                ? [
+                    { label: "Sprint pole", code: sprintPole, hits: hits("spole") },
+                    { label: "Sprint winner", code: sprintWinner, hits: hits("swin") },
+                  ]
+                : []),
+              { label: "Pole", code: pole, hits: hits("pole") },
+              { label: "Winner", code: p1, detail: startedFrom(p1), hits: hits("p1") },
+              { label: "2nd", code: p2, detail: startedFrom(p2), hits: hits("p2") },
+              { label: "3rd", code: p3, detail: startedFrom(p3), hits: hits("p3") },
+              { label: `P${raceWeekend.p_what_position}`, code: pWhat, detail: startedFrom(pWhat), hits: hits("pwhat") },
+            ]}
+          />
+        </div>
+      )}
 
-                {/* Predictions list */}
-                <div className="divide-y divide-white/5">
-                  {(
-                    [
-                      ...(raceWeekend.is_sprint_weekend ? [
-                        ["sprint_pole",   pred.sprint_pole   ?? "", score?.sprint_pole_correct],
-                        ["sprint_winner", pred.sprint_winner ?? "", score?.sprint_winner_correct],
-                      ] : []),
-                      ["pole_position",   pred.pole_position,   score?.pole_correct],
-                      ["top3_p1",         pred.top3_p1,         score?.top3_p1_correct],
-                      ["top3_p2",         pred.top3_p2,         score?.top3_p2_correct],
-                      ["top3_p3",         pred.top3_p3,         score?.top3_p3_correct],
-                      ["biggest_surprise", pred.biggest_surprise, score?.surprise_correct],
-                      ["biggest_flop",    pred.biggest_flop,    score?.flop_correct],
-                      ["p_what_driver",   pred.p_what_driver,   score?.p_what_correct],
-                    ] as [string, string, boolean | null | undefined][]
-                  ).map(([key, value, correct]) => (
-                    <div key={key} className="flex items-center gap-3 px-4 py-2.5">
-                      <span className="text-xs text-muted w-16 shrink-0">
-                        {CATEGORY_LABELS[key]}
-                      </span>
-                      <div className="flex-1 min-w-0">
-                        <DriverTag code={value} driverMap={driverMap} teamMap={teamMap} />
-                      </div>
-                      <ScoreBadge correct={correct ?? null} />
-                    </div>
-                  ))}
-
-                  {/* Crazy prediction */}
-                  <div className="flex items-start gap-3 px-4 py-2.5">
-                    <span className="text-xs text-muted w-16 shrink-0 pt-0.5">Wildcard</span>
-                    <p className="flex-1 text-sm text-white italic min-w-0">
-                      &ldquo;{pred.crazy_prediction}&rdquo;
-                    </p>
-                    <ScoreBadge correct={score?.crazy_correct ?? null} />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+      {/* Scorecard */}
+      {preds.length > 0 ? (
+        <div>
+          <SectionLabel>{showResults ? "Who called it" : "Everyone's picks"}</SectionLabel>
+          <Scorecard
+            categories={categories}
+            predictions={preds}
+            scores={showResults ? allScores : []}
+            names={names}
+            userId={user.id}
+            showResults={showResults}
+            driverMap={driverMap}
+            teamMap={teamMap}
+          />
+          {showResults && (
+            <p className="text-[11px] text-muted mt-2">
+              Green = correct. Surprise, Flop and Wildcard are judged by the admin (a correct team pick for Surprise
+              or Flop is worth 2).
+            </p>
+          )}
         </div>
       ) : (
         <div className="bg-surface rounded-2xl border border-white/5 p-8 text-center">
-          <p className="text-muted text-sm">No predictions were submitted for this race.</p>
+          <p className="text-muted text-sm">
+            {locked ? "No predictions were submitted for this race." : "Other players' picks appear once predictions lock."}
+          </p>
+        </div>
+      )}
+
+      {/* Race outlines */}
+      {showResults && (
+        <div className={`grid gap-4 ${sprintRace.length ? "lg:grid-cols-2" : ""}`}>
+          <GridToFinish
+            title="Race"
+            finish={race}
+            qualifying={qualifying}
+            highlightPos={raceWeekend.p_what_position}
+            highlightLabel="P?"
+            driverMap={driverMap}
+            teamMap={teamMap}
+          />
+          <GridToFinish
+            title="Sprint"
+            finish={sprintRace}
+            qualifying={sprintQualifying}
+            driverMap={driverMap}
+            teamMap={teamMap}
+          />
         </div>
       )}
     </div>
