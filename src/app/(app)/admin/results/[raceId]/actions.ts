@@ -126,11 +126,14 @@ async function applyResults(
   const raceWeekendId = raceWeekend.id;
   const isSprint = raceWeekend.is_sprint_weekend;
 
-  const { data: stored } = await supabase
+  // Read with the service role (like the write below), so what's already
+  // stored is always merged in — never silently treated as empty.
+  const { data: stored, error: readErr } = await adminDb
     .from("race_results")
     .select("*")
     .eq("race_weekend_id", raceWeekendId)
     .maybeSingle();
+  if (readErr) return { error: `Couldn't read stored results: ${readErr.message}` };
 
   const qualifying = incoming.qualifying.length ? incoming.qualifying : asEntries(stored?.qualifying);
   const race = incoming.race.length ? incoming.race : asEntries(stored?.race);
