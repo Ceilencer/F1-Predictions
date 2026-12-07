@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/server";
 import ResultsClient from "./ResultsClient";
+import { getWeekendGrid } from "@/lib/grid";
 
 export default async function ResultsPage({
   params,
@@ -39,6 +40,12 @@ export default async function ResultsPage({
 
   if (!raceWeekend) redirect("/admin");
 
+  // This weekend's grid, in team order — used for manual result entry.
+  const grid = await getWeekendGrid(raceId);
+  const gridDrivers = grid.flatMap((t) =>
+    t.drivers.map((d) => ({ code: d.code, name: d.name, team: t.name }))
+  );
+
   return (
     <div className="max-w-5xl mx-auto">
       <Link
@@ -68,6 +75,7 @@ export default async function ResultsPage({
         initialPredictions={predictions ?? []}
         initialScores={scores ?? []}
         profiles={profiles ?? []}
+        gridDrivers={gridDrivers}
       />
     </div>
   );

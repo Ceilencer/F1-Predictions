@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/server";
 import type { Json } from "@/lib/supabase/database.types";
+import { jolpicaBaseUrl } from "@/lib/jolpica";
 
 // ── Jolpica API types ──────────────────────────────────────────────────────────
 
@@ -105,7 +106,8 @@ export async function GET(request: NextRequest) {
     // Determine if we should attempt a full sync or qualifying-only
     const attemptFullSync = now >= raceSyncAfter;
 
-    const base = `https://api.jolpi.ca/ergast/f1/${rw.season}/${rw.round}`;
+    // Round looked up by date: our rounds can be shifted by mid-season additions.
+    const base = await jolpicaBaseUrl(rw);
 
     try {
       const [raceRes, qualRes, sprintRes] = await Promise.all([

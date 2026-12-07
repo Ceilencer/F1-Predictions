@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import Navbar from "@/components/Navbar";
+import { isSeasonOver, latestSeason } from "@/lib/season";
 
 export default async function AppLayout({
   children,
@@ -36,11 +37,16 @@ export default async function AppLayout({
     profile = fresh;
   }
 
+  const { data: races } = await supabase.from("race_weekends").select("season, race_start");
+  const season = latestSeason(races ?? []);
+  const seasonOver = season !== null && isSeasonOver(races ?? [], season);
+
   return (
     <div className="min-h-screen bg-background">
       <Navbar
         displayName={profile?.display_name || user.email || "Unknown"}
         isAdmin={profile?.is_admin ?? false}
+        seasonOver={seasonOver}
       />
       <main className="max-w-5xl mx-auto px-4 py-6">{children}</main>
     </div>
