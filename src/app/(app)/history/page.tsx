@@ -10,10 +10,13 @@ export default async function HistoryPage() {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const { data: races } = await supabase
-    .from("race_weekends")
-    .select("*")
-    .order("round", { ascending: false });
+  const [{ data: races }, { data: reveals }, { data: results }] = await Promise.all([
+    supabase.from("race_weekends").select("*").order("round", { ascending: false }),
+    supabase.from("race_reveals").select("race_weekend_id").eq("user_id", user.id),
+    supabase.from("race_results").select("race_weekend_id"),
+  ]);
+  const revealedIds = new Set((reveals ?? []).map((r) => r.race_weekend_id));
+  const hasResults = new Set((results ?? []).map((r) => r.race_weekend_id));
 
   const past = (races ?? []).filter(
     (r) => new Date(r.qualifying_deadline) < new Date()
@@ -56,9 +59,13 @@ export default async function HistoryPage() {
                   </p>
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
-                  {r.results_synced ? (
+                  {hasResults.has(r.id) && revealedIds.has(r.id) ? (
                     <span className="text-xs text-green-400 bg-green-500/10 px-2 py-0.5 rounded-full">
-                      Results in
+                      Watched
+                    </span>
+                  ) : hasResults.has(r.id) ? (
+                    <span className="text-xs text-accent bg-accent/15 px-2 py-0.5 rounded-full">
+                      Results hidden
                     </span>
                   ) : (
                     <span className="text-xs text-muted bg-white/5 px-2 py-0.5 rounded-full">
