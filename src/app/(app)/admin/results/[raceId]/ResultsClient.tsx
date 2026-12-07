@@ -5,9 +5,9 @@ import {
   syncRaceResults,
   saveManualResults,
   type ApplyResultsResponse,
-  type ResultEntry,
   type SyncType,
 } from "./actions";
+import type { ResultEntry } from "@/lib/jolpica";
 import { updateSubjectiveScore } from "../../actions";
 import type { Database, Json } from "@/lib/supabase/database.types";
 

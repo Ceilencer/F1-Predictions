@@ -2,6 +2,8 @@
 
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { syncRaceResults } from "./results/[raceId]/actions";
 import Image from "next/image";
 import {
   addWhitelistedEmail,
@@ -43,7 +45,7 @@ interface AdminClientProps {
   season: number;
 }
 
-type Tab = "whitelist" | "races" | "lineups" | "scoring";
+type Tab = "results" | "whitelist" | "races" | "lineups" | "scoring";
 
 // ── tiny UI components ────────────────────────────────────────────────────────
 
@@ -376,7 +378,7 @@ function RaceSection({ initial }: { initial: RaceWeekend[] }) {
                   href={`/admin/results/${r.id}`}
                   className="text-xs text-accent hover:underline"
                 >
-                  Results
+                  Results & sync
                 </Link>
                 <button
                   onClick={() => {
@@ -427,6 +429,138 @@ function RaceSection({ initial }: { initial: RaceWeekend[] }) {
             )}
           </div>
         ))}
+      </div>
+    </div>
+  );
+}
+
+// ── Results section (sync + status per race) ───────────────────────────────────
+
+function ResultsSection({
+  raceWeekends,
+  predictions,
+  scores,
+}: {
+  raceWeekends: RaceWeekend[];
+  predictions: Prediction[];
+  scores: Score[];
+}) {
+  const router = useRouter();
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [msgs, setMsgs] = useState<Record<string, { text: string; error?: boolean }>>({});
+  const [, startTransition] = useTransition();
+
+  const now = Date.now();
+  const past = raceWeekends
+    .filter((r) => new Date(r.qualifying_deadline).getTime() <= now)
+    .sort((a, b) => b.round - a.round);
+  const upcoming = raceWeekends
+    .filter((r) => new Date(r.qualifying_deadline).getTime() > now)
+    .sort((a, b) => a.round - b.round)[0];
+
+  function sync(r: RaceWeekend) {
+    setBusyId(r.id);
+    startTransition(async () => {
+      const res = await syncRaceResults(r.id);
+      setMsgs((m) => ({
+        ...m,
+        [r.id]: res.error
+          ? { text: res.error, error: true }
+          : {
+              text:
+                res.syncType === "full"
+                  ? `Synced — ${res.scoredCount} prediction${res.scoredCount === 1 ? "" : "s"} scored.`
+                  : "Partly synced — sync again after the race.",
+            },
+      }));
+      setBusyId(null);
+      router.refresh();
+    });
+  }
+
+  return (
+    <div>
+      <SectionTitle>Sync & score results</SectionTitle>
+      <p className="text-xs text-muted mb-4">
+        <span className="text-white">Sync</span> pulls qualifying, sprint and race results and scores the automatic
+        categories. <span className="text-white">Open</span> to judge Surprise / Flop / Wildcard, or to enter results by
+        hand if the sync can&apos;t find them. Results usually appear within a few hours of the session.
+      </p>
+
+      {upcoming && (
+        <p className="text-xs text-muted mb-3">
+          Next up: <span className="text-white">R{upcoming.round} {upcoming.race_name}</span> — predictions lock{" "}
+          {new Date(upcoming.qualifying_deadline).toLocaleString("en-US", {
+            weekday: "short",
+            month: "short",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+          })}
+        </p>
+      )}
+
+      {past.length === 0 && <p className="text-sm text-muted">No race weekends have locked yet.</p>}
+
+      <div className="space-y-2">
+        {past.map((r) => {
+          const preds = predictions.filter((p) => p.race_weekend_id === r.id);
+          const rs = scores.filter((s) => s.race_weekend_id === r.id);
+          const judged = rs.filter(
+            (s) => s.surprise_correct !== null && s.flop_correct !== null && s.crazy_correct !== null
+          ).length;
+          const status = r.results_synced
+            ? { label: "Synced", cls: "text-green-400 bg-green-500/10" }
+            : rs.length > 0
+            ? { label: "Partly synced", cls: "text-yellow-400 bg-yellow-500/10" }
+            : { label: "Needs sync", cls: "text-accent bg-accent/15" };
+          const needsJudging = preds.length > 0 && judged < preds.length;
+          const msg = msgs[r.id];
+          return (
+            <div key={r.id} className="bg-background/60 border border-white/5 rounded-xl p-4">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="flex-1 min-w-0">
+                  <p className="text-sm font-semibold text-white truncate">
+                    R{r.round} · {r.race_name}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 mt-1">
+                    <span className={`text-xs px-2 py-0.5 rounded-full ${status.cls}`}>{status.label}</span>
+                    {preds.length > 0 && (
+                      <span
+                        className={`text-xs px-2 py-0.5 rounded-full ${
+                          needsJudging ? "text-yellow-400 bg-yellow-500/10" : "text-muted bg-white/5"
+                        }`}
+                      >
+                        Judged {judged}/{preds.length}
+                      </span>
+                    )}
+                    {preds.length === 0 && <span className="text-xs text-muted">No predictions</span>}
+                  </div>
+                </div>
+                <div className="flex gap-2 shrink-0">
+                  <button
+                    onClick={() => sync(r)}
+                    disabled={busyId !== null}
+                    className={`min-h-[40px] px-4 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 ${
+                      r.results_synced
+                        ? "border border-white/10 text-white hover:bg-white/5"
+                        : "bg-accent hover:bg-accent-hover text-white"
+                    }`}
+                  >
+                    {busyId === r.id ? "Syncing…" : r.results_synced ? "Re-sync" : "Sync results"}
+                  </button>
+                  <Link
+                    href={`/admin/results/${r.id}`}
+                    className="min-h-[40px] px-4 rounded-lg border border-white/10 text-white text-sm font-medium hover:bg-white/5 transition-colors flex items-center"
+                  >
+                    Open →
+                  </Link>
+                </div>
+              </div>
+              {msg && <Feedback msg={msg.text} isError={msg.error} />}
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -1164,24 +1298,25 @@ export default function AdminClient({
   weekendDrivers,
   season,
 }: AdminClientProps) {
-  const [tab, setTab] = useState<Tab>("whitelist");
+  const [tab, setTab] = useState<Tab>("results");
 
   const tabs: { id: Tab; label: string }[] = [
-    { id: "whitelist", label: "Whitelist" },
+    { id: "results", label: "Results" },
+    { id: "scoring", label: "Judge Picks" },
     { id: "races", label: "Race Weekends" },
     { id: "lineups", label: "Lineups" },
-    { id: "scoring", label: "Score Results" },
+    { id: "whitelist", label: "Whitelist" },
   ];
 
   return (
     <div>
       {/* Tab bar */}
-      <div className="flex gap-1 mb-6 border-b border-white/5">
+      <div className="flex gap-1 mb-6 border-b border-white/5 overflow-x-auto">
         {tabs.map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id)}
-            className={`px-4 py-2.5 text-sm font-medium -mb-px border-b-2 transition-colors ${
+            className={`px-4 py-2.5 text-sm font-medium -mb-px border-b-2 transition-colors whitespace-nowrap ${
               tab === t.id
                 ? "border-accent text-accent"
                 : "border-transparent text-muted hover:text-white"
@@ -1194,6 +1329,9 @@ export default function AdminClient({
 
       {/* Tab content */}
       <div className="bg-surface rounded-2xl border border-white/5 p-5">
+        {tab === "results" && (
+          <ResultsSection raceWeekends={raceWeekends} predictions={predictions} scores={scores} />
+        )}
         {tab === "whitelist" && <WhitelistSection initial={whitelist} />}
         {tab === "races" && <RaceSection initial={raceWeekends} />}
         {tab === "lineups" && (

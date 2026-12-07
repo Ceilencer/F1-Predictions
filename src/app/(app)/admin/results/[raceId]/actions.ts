@@ -24,7 +24,6 @@ interface JolpicaResponse {
 
 // ── Exported types ─────────────────────────────────────────────────────────
 
-export type { ResultEntry };
 
 /**
  * Describes how much data was available when the sync ran.
