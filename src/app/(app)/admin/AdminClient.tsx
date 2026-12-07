@@ -450,7 +450,16 @@ function ScoringSection({
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const syncedRaces = raceWeekends.filter((r) => r.results_synced);
+  // Any race whose predictions have locked and that has at least one
+  // prediction can be judged — no results sync required.
+  const now = Date.now();
+  const scoreableRaces = raceWeekends
+    .filter(
+      (r) =>
+        new Date(r.qualifying_deadline).getTime() <= now &&
+        predictions.some((p) => p.race_weekend_id === r.id)
+    )
+    .sort((a, b) => b.round - a.round);
   const profileMap = Object.fromEntries(profiles.map((p) => [p.id, p.display_name]));
 
   const racePredictions = predictions.filter(
@@ -464,35 +473,40 @@ function ScoringSection({
   }
 
   function setScore(
-    scoreId: string,
+    userId: string,
     field: "surprise_correct" | "flop_correct" | "crazy_correct",
     value: boolean | null
   ) {
+    const raceWeekendId = selectedRaceId;
+    setMsg(null);
     startTransition(async () => {
-      const res = await updateSubjectiveScore({ scoreId, field, value });
-      if (res.error) {
-        setMsg({ text: res.error, error: true });
-      } else {
-        setScores((prev) =>
-          prev.map((s) => (s.id === scoreId ? { ...s, [field]: value } : s))
-        );
+      const res = await updateSubjectiveScore({ raceWeekendId, userId, field, value });
+      if (res.error || !res.score) {
+        setMsg({ text: res.error ?? "Score was not saved.", error: true });
+        return;
       }
+      const saved = res.score;
+      setScores((prev) =>
+        prev.some((s) => s.id === saved.id)
+          ? prev.map((s) => (s.id === saved.id ? saved : s))
+          : [...prev, saved]
+      );
     });
   }
 
   function ScoreBtns({
-    scoreId,
+    userId,
     field,
     value,
   }: {
-    scoreId: string;
+    userId: string;
     field: "surprise_correct" | "flop_correct" | "crazy_correct";
     value: boolean | null;
   }) {
     return (
       <div className="flex gap-1 mt-1">
         <button
-          onClick={() => setScore(scoreId, field, true)}
+          onClick={() => setScore(userId, field, true)}
           disabled={pending}
           className={`h-8 w-8 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 ${
             value === true
@@ -503,7 +517,7 @@ function ScoringSection({
           ✓
         </button>
         <button
-          onClick={() => setScore(scoreId, field, false)}
+          onClick={() => setScore(userId, field, false)}
           disabled={pending}
           className={`h-8 w-8 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 ${
             value === false
@@ -514,7 +528,7 @@ function ScoringSection({
           ✗
         </button>
         <button
-          onClick={() => setScore(scoreId, field, null)}
+          onClick={() => setScore(userId, field, null)}
           disabled={pending}
           className={`h-8 w-8 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 ${
             value === null
@@ -536,8 +550,8 @@ function ScoringSection({
         Scores update automatically.
       </p>
 
-      {syncedRaces.length === 0 ? (
-        <p className="text-sm text-muted">Sync results for a race first to score subjective categories.</p>
+      {scoreableRaces.length === 0 ? (
+        <p className="text-sm text-muted">No locked race weekends with predictions yet.</p>
       ) : (
         <>
           <select
@@ -546,9 +560,10 @@ function ScoringSection({
             className="w-full sm:w-64 min-h-[44px] px-3 py-2 rounded-lg text-sm bg-background border border-white/10 text-white focus:border-accent focus:outline-none mb-4"
           >
             <option value="">Select a race…</option>
-            {syncedRaces.map((r) => (
+            {scoreableRaces.map((r) => (
               <option key={r.id} value={r.id}>
                 R{r.round} — {r.race_name}
+                {r.results_synced ? "" : " (results pending)"}
               </option>
             ))}
           </select>
@@ -567,7 +582,8 @@ function ScoringSection({
                     <th className="text-left pb-3 pr-4 font-semibold">Player</th>
                     <th className="text-left pb-3 pr-4 font-semibold">Surprise</th>
                     <th className="text-left pb-3 pr-4 font-semibold">Flop</th>
-                    <th className="text-left pb-3 font-semibold">Wildcard</th>
+                    <th className="text-left pb-3 pr-4 font-semibold">Wildcard</th>
+                    <th className="text-right pb-3 font-semibold">Pts</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/5">
@@ -581,36 +597,28 @@ function ScoringSection({
                         <td className="py-3 pr-4">
                           <div className="flex flex-col gap-1">
                             <span className="font-mono text-xs text-muted">{pred.biggest_surprise}</span>
-                            {score ? (
-                              <ScoreBtns scoreId={score.id} field="surprise_correct" value={score.surprise_correct} />
-                            ) : (
-                              <span className="text-xs text-muted">No score row</span>
-                            )}
+                            <ScoreBtns userId={pred.user_id} field="surprise_correct" value={score?.surprise_correct ?? null} />
                           </div>
                         </td>
 
                         <td className="py-3 pr-4">
                           <div className="flex flex-col gap-1">
                             <span className="font-mono text-xs text-muted">{pred.biggest_flop}</span>
-                            {score ? (
-                              <ScoreBtns scoreId={score.id} field="flop_correct" value={score.flop_correct} />
-                            ) : (
-                              <span className="text-xs text-muted">No score row</span>
-                            )}
+                            <ScoreBtns userId={pred.user_id} field="flop_correct" value={score?.flop_correct ?? null} />
                           </div>
                         </td>
 
-                        <td className="py-3">
+                        <td className="py-3 pr-4">
                           <div className="flex flex-col gap-1">
                             <span className="text-xs text-muted italic max-w-[200px] truncate">
                               &ldquo;{pred.crazy_prediction}&rdquo;
                             </span>
-                            {score ? (
-                              <ScoreBtns scoreId={score.id} field="crazy_correct" value={score.crazy_correct} />
-                            ) : (
-                              <span className="text-xs text-muted">No score row</span>
-                            )}
+                            <ScoreBtns userId={pred.user_id} field="crazy_correct" value={score?.crazy_correct ?? null} />
                           </div>
+                        </td>
+
+                        <td className="py-3 text-right font-bold text-white tabular-nums">
+                          {score?.total_points ?? "—"}
                         </td>
                       </tr>
                     );

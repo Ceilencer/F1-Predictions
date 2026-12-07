@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getWeekendDriverMap, getTeamMap } from "@/lib/grid";
 import Countdown from "@/components/Countdown";
 import PredictionCard from "@/components/PredictionCard";
+import { computeSeasonSummary, isSeasonOver, latestSeason } from "@/lib/season";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -67,6 +68,8 @@ export default async function DashboardPage() {
     { data: racePredictions },
     { data: profiles },
     { data: allScores },
+    { data: allRaces },
+    { data: allPredictionKeys },
   ] = await Promise.all([
     currentRace
       ? supabase.from("predictions").select("*").eq("user_id", user.id).eq("race_weekend_id", currentRace.id).maybeSingle()
@@ -76,7 +79,22 @@ export default async function DashboardPage() {
       : Promise.resolve({ data: [], error: null }),
     supabase.from("profiles").select("*"),
     supabase.from("scores").select("*"),
+    supabase.from("race_weekends").select("*"),
+    supabase.from("predictions").select("user_id, race_weekend_id"),
   ]);
+
+  // End of season: show the champion banner on top of the dashboard.
+  const season = latestSeason(allRaces ?? []);
+  const seasonSummary =
+    season !== null && isSeasonOver(allRaces ?? [], season)
+      ? computeSeasonSummary({
+          season,
+          profiles: profiles ?? [],
+          races: allRaces ?? [],
+          scores: allScores ?? [],
+          predictions: allPredictionKeys ?? [],
+        })
+      : null;
 
   const hasSubmitted = !!ownPred;
   const canViewPredictions = hasSubmitted || isLocked;
@@ -117,6 +135,36 @@ export default async function DashboardPage() {
   return (
     <div className="space-y-6">
       <h1 className="text-2xl font-bold text-white">Dashboard</h1>
+
+      {/* ── Season complete banner ── */}
+      {seasonSummary && seasonSummary.champions.length > 0 && (
+        <Link
+          href="/season"
+          className="group block relative overflow-hidden rounded-2xl border border-yellow-400/30 bg-gradient-to-br from-yellow-500/15 via-surface to-accent/20 p-5 sm:p-6 hover:border-yellow-400/60 transition-colors"
+        >
+          <p className="text-xs font-semibold text-yellow-400 uppercase tracking-[0.2em]">
+            {seasonSummary.season} season complete
+          </p>
+          <p className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
+            🏆 {seasonSummary.champions.map((c) => c.name).join(" & ")}
+          </p>
+          <p className="text-sm text-white/70 mt-1">
+            {seasonSummary.champions.length > 1 ? "Joint champions" : "Champion"} with{" "}
+            {seasonSummary.champions[0].points} pts
+            {seasonSummary.standings[1] && seasonSummary.standings[2] && (
+              <>
+                {" · "}
+                {seasonSummary.standings[1].name} {seasonSummary.standings[1].points}
+                {" · "}
+                {seasonSummary.standings[2].name} {seasonSummary.standings[2].points}
+              </>
+            )}
+          </p>
+          <span className="inline-block mt-3 text-sm font-medium text-yellow-300 group-hover:underline">
+            See the season recap & awards →
+          </span>
+        </Link>
+      )}
 
       {/* ── Current race weekend ── */}
       {currentRace ? (

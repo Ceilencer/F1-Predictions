@@ -8,6 +8,8 @@ import { createClient } from "@/lib/supabase/client";
 interface NavbarProps {
   displayName: string;
   isAdmin: boolean;
+  /** Adds a "Season Recap" link once the last race is done. */
+  seasonOver?: boolean;
 }
 
 const NAV_LINKS = [
@@ -17,14 +19,16 @@ const NAV_LINKS = [
   { href: "/history", label: "History" },
 ];
 
-export default function Navbar({ displayName, isAdmin }: NavbarProps) {
+export default function Navbar({ displayName, isAdmin, seasonOver = false }: NavbarProps) {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
 
-  const links = isAdmin
-    ? [...NAV_LINKS, { href: "/admin", label: "Admin" }]
-    : NAV_LINKS;
+  const links = [
+    ...NAV_LINKS,
+    ...(seasonOver ? [{ href: "/season", label: "Season Recap" }] : []),
+    ...(isAdmin ? [{ href: "/admin", label: "Admin" }] : []),
+  ];
 
   async function signOut() {
     const supabase = createClient();

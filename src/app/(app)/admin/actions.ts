@@ -240,25 +240,48 @@ export async function seedFromCalendar(): Promise<{
 // ── subjective scoring ────────────────────────────────────────────────────────
 
 export async function updateSubjectiveScore(data: {
-  scoreId: string;
+  raceWeekendId: string;
+  userId: string;
   field: "surprise_correct" | "flop_correct" | "crazy_correct";
   value: boolean | null;
-}): Promise<{ error?: string; success?: true }> {
+}): Promise<{ error?: string; score?: Database["public"]["Tables"]["scores"]["Row"] }> {
   const { error: authError } = await requireAdmin();
   if (authError) return { error: authError };
 
-  // Use service-role client so RLS doesn't block the update.
+  // Service-role client so RLS doesn't block the write.
   const adminDb = createAdminClient();
-  const { error } = await adminDb
+
+  // Manual categories must be scoreable even before (or without) a results
+  // sync, so create the score row if it doesn't exist yet. Updating an
+  // existing row only touches this one field; the DB trigger recomputes
+  // total_points either way.
+  const { data: existing, error: readErr } = await adminDb
     .from("scores")
-    .update({ [data.field]: data.value })
-    .eq("id", data.scoreId);
+    .select("id")
+    .eq("race_weekend_id", data.raceWeekendId)
+    .eq("user_id", data.userId)
+    .maybeSingle();
+  if (readErr) return { error: readErr.message };
+
+  const query = existing
+    ? adminDb.from("scores").update({ [data.field]: data.value }).eq("id", existing.id)
+    : adminDb.from("scores").insert({
+        user_id: data.userId,
+        race_weekend_id: data.raceWeekendId,
+        [data.field]: data.value,
+      });
+  const { data: score, error } = await query.select("*").maybeSingle();
 
   if (error) return { error: error.message };
+  if (!score) return { error: "Score was not saved — please refresh and try again." };
+
+  revalidatePath("/");
   revalidatePath("/admin");
+  revalidatePath(`/admin/results/${data.raceWeekendId}`);
   revalidatePath("/leaderboard");
   revalidatePath("/history");
-  return { success: true };
+  revalidatePath("/season");
+  return { score };
 }
 
 // ── grid: roster / teams / lineups ──────────────────────────────────────────────

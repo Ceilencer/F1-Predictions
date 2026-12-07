@@ -1,7 +1,13 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { syncRaceResults, type ResultEntry, type SyncType } from "./actions";
+import {
+  syncRaceResults,
+  saveManualResults,
+  type ApplyResultsResponse,
+  type ResultEntry,
+  type SyncType,
+} from "./actions";
 import { updateSubjectiveScore } from "../../actions";
 import type { Database, Json } from "@/lib/supabase/database.types";
 
@@ -17,6 +23,13 @@ interface Props {
   initialPredictions: Prediction[];
   initialScores: Score[];
   profiles: Profile[];
+  gridDrivers: GridEntry[];
+}
+
+interface GridEntry {
+  code: string;
+  name: string;
+  team: string;
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────
@@ -142,6 +155,7 @@ export default function ResultsClient({
   initialPredictions,
   initialScores,
   profiles,
+  gridDrivers,
 }: Props) {
   const [storedResults, setStoredResults] = useState(initialResults);
   const [scores, setScores] = useState(initialScores);
@@ -169,7 +183,7 @@ export default function ResultsClient({
   const hasRace = race.length > 0;
   const hasSprint = sprintRace.length > 0;
   const alreadySynced = !!storedResults?.last_synced_at;
-  const hasAnyResults = hasQualifying || hasSprint;
+  const hasAnyResults = hasQualifying || hasSprint || hasRace;
 
   const syncState = inferSyncType(alreadySynced, hasQualifying, hasRace, hasSprint);
 
@@ -180,60 +194,69 @@ export default function ResultsClient({
   function sync() {
     setSyncMsg(null);
     startTransition(async () => {
-      const res = await syncRaceResults(raceWeekend.id);
+      applyResponse(await syncRaceResults(raceWeekend.id), "Synced");
+    });
+  }
+
+  function applyResponse(res: ApplyResultsResponse, verb: "Synced" | "Saved") {
       if (res.error) {
         setSyncMsg({ text: res.error, error: true });
         return;
       }
 
-      const msg: Record<string, string> = {
-        "sprint-only":
-          `Sprint synced! Sprint pole & winner scored for ${res.scoredCount} prediction${res.scoredCount !== 1 ? "s" : ""}. Sync again after main qualifying.`,
-        "qualifying-only":
-          `Qualifying synced! Pole position scored for ${res.scoredCount} prediction${res.scoredCount !== 1 ? "s" : ""}. Sync again after the race.`,
-        "sprint+qualifying":
-          `Sprint + qualifying synced! Sprint & pole scored. Sync again after the race for P1–P3 and P?.`,
-        "full":
-          `Fully synced! All categories scored for ${res.scoredCount} prediction${res.scoredCount !== 1 ? "s" : ""}.`,
+      const n = `${res.scoredCount} prediction${res.scoredCount !== 1 ? "s" : ""}`;
+      const msg: Record<SyncType, string> = {
+        "sprint-only": `${verb} sprint results — sprint pole & winner scored for ${n}. Qualifying & race still pending.`,
+        "qualifying-only": `${verb} qualifying — pole scored for ${n}. Race still pending.`,
+        "sprint+qualifying": `${verb} sprint + qualifying — sprint & pole scored for ${n}. Race still pending.`,
+        "full": `${verb}! All result categories scored for ${n}.`,
       };
       setSyncMsg({ text: msg[res.syncType ?? "full"] });
 
-      if (res.scores) setScores(res.scores as Score[]);
+      if (res.scores) setScores(res.scores);
       setStoredResults((prev) => ({
         ...(prev ?? {
           id: "",
           race_weekend_id: raceWeekend.id,
           created_at: new Date().toISOString(),
         }),
-        qualifying: (res.qualifying?.length ? res.qualifying : prev?.qualifying ?? null) as Json,
-        race: (!res.partialSync ? (res.race ?? prev?.race ?? null) : (prev?.race ?? null)) as Json,
-        sprint_race: (
-          res.sprintRace?.length
-            ? res.sprintRace
-            : prev?.sprint_race ?? null
-        ) as Json,
-        sprint_qualifying: (
-          res.sprintQualifying?.length
-            ? res.sprintQualifying
-            : prev?.sprint_qualifying ?? null
-        ) as Json,
+        qualifying: (res.qualifying?.length ? res.qualifying : null) as Json,
+        race: (res.race?.length ? res.race : null) as Json,
+        sprint_race: (res.sprintRace?.length ? res.sprintRace : null) as Json,
+        sprint_qualifying: (res.sprintQualifying?.length ? res.sprintQualifying : null) as Json,
         last_synced_at: new Date().toISOString(),
       }));
+  }
+
+  function saveManual(input: Parameters<typeof saveManualResults>[1]) {
+    setSyncMsg(null);
+    startTransition(async () => {
+      applyResponse(await saveManualResults(raceWeekend.id, input), "Saved");
     });
   }
 
   function setSubjective(
-    scoreId: string,
+    userId: string,
     field: "surprise_correct" | "flop_correct" | "crazy_correct",
     value: boolean | null
   ) {
     startTransition(async () => {
-      const res = await updateSubjectiveScore({ scoreId, field, value });
-      if (res.error) {
-        setSyncMsg({ text: res.error, error: true });
-      } else {
-        setScores((prev) => prev.map((s) => (s.id === scoreId ? { ...s, [field]: value } : s)));
+      const res = await updateSubjectiveScore({
+        raceWeekendId: raceWeekend.id,
+        userId,
+        field,
+        value,
+      });
+      if (res.error || !res.score) {
+        setSyncMsg({ text: res.error ?? "Score was not saved.", error: true });
+        return;
       }
+      const saved = res.score;
+      setScores((prev) =>
+        prev.some((s) => s.id === saved.id)
+          ? prev.map((s) => (s.id === saved.id ? saved : s))
+          : [...prev, saved]
+      );
     });
   }
 
@@ -293,6 +316,16 @@ export default function ResultsClient({
           </p>
         )}
       </div>
+
+      {/* ── Manual results entry ── */}
+      <ManualResultsPanel
+        key={storedResults?.last_synced_at ?? "none"}
+        isSprint={isSprint}
+        gridDrivers={gridDrivers}
+        stored={{ qualifying, race, sprintQualifying, sprintRace }}
+        pending={pending}
+        onSave={saveManual}
+      />
 
       {/* ── API source note ── */}
       {!alreadySynced && (
@@ -467,15 +500,11 @@ export default function ResultsClient({
                         <p className="text-sm font-semibold text-white">{name}</p>
                         <p className="text-xs text-muted truncate">{field === "crazy_correct" ? `"${prediction}"` : prediction}</p>
                       </div>
-                      {score ? (
-                        <div className="flex gap-2 shrink-0">
-                          <ScoreBtn active={value === true}  onClick={() => setSubjective(score.id, field, true)}  disabled={pending} variant="yes">✓</ScoreBtn>
-                          <ScoreBtn active={value === false} onClick={() => setSubjective(score.id, field, false)} disabled={pending} variant="no">✗</ScoreBtn>
-                          <ScoreBtn active={value === null}  onClick={() => setSubjective(score.id, field, null)}  disabled={pending} variant="unset">?</ScoreBtn>
-                        </div>
-                      ) : (
-                        <span className="text-xs text-muted shrink-0">Sync first</span>
-                      )}
+                      <div className="flex gap-2 shrink-0">
+                        <ScoreBtn active={value === true}  onClick={() => setSubjective(pred.user_id, field, true)}  disabled={pending} variant="yes">✓</ScoreBtn>
+                        <ScoreBtn active={value === false} onClick={() => setSubjective(pred.user_id, field, false)} disabled={pending} variant="no">✗</ScoreBtn>
+                        <ScoreBtn active={value === null}  onClick={() => setSubjective(pred.user_id, field, null)}  disabled={pending} variant="unset">?</ScoreBtn>
+                      </div>
                     </div>
                   );
                 })}
@@ -487,7 +516,7 @@ export default function ResultsClient({
             <p className="text-xs text-muted mt-4 text-center">
               {isSprint
                 ? "Sync after the sprint race to score sprint pole & winner. Then sync after main qualifying for pole, and after the race for everything else."
-                : "Sync after qualifying to score pole position, then again after the race for P1–P3 and P?. You can award Surprise / Flop / Wildcard at any time after the first sync."}
+                : "Sync after qualifying to score pole position, then again after the race for P1–P3 and P?. Surprise / Flop / Wildcard can be awarded at any time."}
             </p>
           )}
         </div>
@@ -501,6 +530,152 @@ export default function ResultsClient({
 
       {/* ── Debug / Test panel ── */}
       <DebugPanel raceWeekend={raceWeekend} storedResults={storedResults} scores={scores} />
+    </div>
+  );
+}
+
+// ── Manual results panel ─────────────────────────────────────────────────────
+
+const toText = (entries: ResultEntry[]) => entries.map((e) => e.code).join(", ");
+const toCodes = (text: string) =>
+  text
+    .split(/[\s,]+/)
+    .map((c) => c.trim().toUpperCase())
+    .filter(Boolean);
+
+function ManualResultsPanel({
+  isSprint,
+  gridDrivers,
+  stored,
+  pending,
+  onSave,
+}: {
+  isSprint: boolean;
+  gridDrivers: GridEntry[];
+  stored: {
+    qualifying: ResultEntry[];
+    race: ResultEntry[];
+    sprintQualifying: ResultEntry[];
+    sprintRace: ResultEntry[];
+  };
+  pending: boolean;
+  onSave: (input: {
+    qualifying: string[];
+    race: string[];
+    sprintQualifying: string[];
+    sprintRace: string[];
+  }) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [fields, setFields] = useState({
+    qualifying: toText(stored.qualifying),
+    race: toText(stored.race),
+    sprintQualifying: toText(stored.sprintQualifying),
+    sprintRace: toText(stored.sprintRace),
+  });
+
+  const known = new Set(gridDrivers.map((d) => d.code));
+  const sessions = [
+    ...(isSprint
+      ? [
+          { key: "sprintQualifying" as const, label: "Sprint qualifying order", hint: "Only P1 (sprint pole) is scored." },
+          { key: "sprintRace" as const, label: "Sprint race order", hint: "Only P1 (sprint winner) is scored." },
+        ]
+      : []),
+    { key: "qualifying" as const, label: "Qualifying order", hint: "Only P1 (pole) is scored." },
+    {
+      key: "race" as const,
+      label: "Race finishing order",
+      hint: "Scores P1–P3 and P What?. Enter the full order so 'closest to P?' works when nobody is exact.",
+    },
+  ];
+
+  return (
+    <div className="bg-surface rounded-2xl border border-white/5 overflow-hidden">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="w-full flex items-center justify-between px-5 py-4 text-left hover:bg-white/5 transition-colors"
+      >
+        <div>
+          <p className="text-sm font-semibold text-white">Enter results manually</p>
+          <p className="text-xs text-muted mt-0.5">
+            Use this if the automatic sync fails, is late, or picks up the wrong race. Scores exactly like a sync.
+          </p>
+        </div>
+        <span className="text-xs text-muted ml-4">{open ? "▲" : "▼"}</span>
+      </button>
+
+      {open && (
+        <div className="px-5 pb-5 space-y-4">
+          <p className="text-xs text-muted">
+            Type driver codes in finishing order, P1 first, separated by commas or spaces. Leave a box empty to keep
+            what&apos;s already stored.
+          </p>
+
+          {sessions.map(({ key, label, hint }) => {
+            const codes = toCodes(fields[key]);
+            const bad = codes.filter((c) => !known.has(c));
+            const dupes = codes.filter((c, i) => codes.indexOf(c) !== i);
+            return (
+              <div key={key}>
+                <div className="flex items-baseline justify-between gap-2 mb-1">
+                  <label className="text-xs font-semibold text-muted uppercase tracking-widest">{label}</label>
+                  <span className="text-xs text-muted tabular-nums">{codes.length} drivers</span>
+                </div>
+                <textarea
+                  value={fields[key]}
+                  onChange={(e) => setFields((f) => ({ ...f, [key]: e.target.value }))}
+                  rows={2}
+                  placeholder="e.g. NOR, VER, LEC, …"
+                  className="w-full px-3 py-2 rounded-lg text-sm font-mono bg-background border border-white/10 text-white focus:border-accent focus:outline-none"
+                />
+                <p className="text-xs text-muted mt-1">{hint}</p>
+                {codes.length > 0 && (
+                  <p className="text-xs mt-1 text-white/70">
+                    {codes.slice(0, 3).map((c, i) => `P${i + 1} ${gridDrivers.find((d) => d.code === c)?.name ?? c}`).join(" · ")}
+                  </p>
+                )}
+                {bad.length > 0 && (
+                  <p className="text-xs text-yellow-400 mt-1">
+                    Not on this weekend&apos;s grid: {bad.join(", ")} (fine if it&apos;s a roster driver)
+                  </p>
+                )}
+                {dupes.length > 0 && (
+                  <p className="text-xs text-red-400 mt-1">Listed twice: {[...new Set(dupes)].join(", ")}</p>
+                )}
+              </div>
+            );
+          })}
+
+          {gridDrivers.length > 0 && (
+            <details className="text-xs text-muted">
+              <summary className="cursor-pointer hover:text-white">Driver codes this weekend</summary>
+              <div className="mt-2 grid grid-cols-2 sm:grid-cols-3 gap-1">
+                {gridDrivers.map((d) => (
+                  <span key={d.code}>
+                    <span className="font-mono text-white">{d.code}</span> {d.name}
+                  </span>
+                ))}
+              </div>
+            </details>
+          )}
+
+          <button
+            onClick={() =>
+              onSave({
+                qualifying: toCodes(fields.qualifying),
+                race: toCodes(fields.race),
+                sprintQualifying: toCodes(fields.sprintQualifying),
+                sprintRace: toCodes(fields.sprintRace),
+              })
+            }
+            disabled={pending}
+            className="min-h-[44px] px-5 rounded-lg bg-accent hover:bg-accent-hover text-white text-sm font-medium transition-colors disabled:opacity-60"
+          >
+            {pending ? "Saving…" : "Save results & score"}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -541,6 +716,10 @@ function DebugPanel({
           <div>
             <p className="text-xs font-semibold text-muted uppercase tracking-widest mt-3 mb-2">
               Jolpica API endpoints (season {raceWeekend.season} round {raceWeekend.round})
+            </p>
+            <p className="text-xs text-muted mb-2">
+              These links use our round number. The sync itself looks the race up in Jolpica&apos;s schedule by date,
+              so it still finds the right race if rounds were shifted by a mid-season addition.
             </p>
             <div className="flex flex-col gap-1.5">
               {endpoints.map((e) => (
