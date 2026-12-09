@@ -4,6 +4,7 @@ import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { syncRaceResults } from "./results/[raceId]/actions";
+import JudgePicks from "./JudgePicks";
 import Image from "next/image";
 import {
   addWhitelistedEmail,
@@ -11,7 +12,6 @@ import {
   createRaceWeekend,
   deleteRaceWeekend,
   updateRaceDeadline,
-  updateSubjectiveScore,
   seedFromCalendar,
   seedGridFromConfig,
   addDriver,
@@ -562,207 +562,6 @@ function ResultsSection({
           );
         })}
       </div>
-    </div>
-  );
-}
-
-// ── Subjective scoring section ────────────────────────────────────────────────
-
-function ScoringSection({
-  raceWeekends,
-  profiles,
-  predictions,
-  scores: initialScores,
-}: {
-  raceWeekends: RaceWeekend[];
-  profiles: Profile[];
-  predictions: Prediction[];
-  scores: Score[];
-}) {
-  const [selectedRaceId, setSelectedRaceId] = useState<string>("");
-  const [scores, setScores] = useState(initialScores);
-  const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
-  const [pending, startTransition] = useTransition();
-
-  // Any race whose predictions have locked and that has at least one
-  // prediction can be judged — no results sync required.
-  const now = Date.now();
-  const scoreableRaces = raceWeekends
-    .filter(
-      (r) =>
-        new Date(r.qualifying_deadline).getTime() <= now &&
-        predictions.some((p) => p.race_weekend_id === r.id)
-    )
-    .sort((a, b) => b.round - a.round);
-  const profileMap = Object.fromEntries(profiles.map((p) => [p.id, p.display_name]));
-
-  const racePredictions = predictions.filter(
-    (p) => p.race_weekend_id === selectedRaceId
-  );
-
-  function getScore(userId: string) {
-    return scores.find(
-      (s) => s.user_id === userId && s.race_weekend_id === selectedRaceId
-    );
-  }
-
-  function setScore(
-    userId: string,
-    field: "surprise_correct" | "flop_correct" | "crazy_correct",
-    value: boolean | null
-  ) {
-    const raceWeekendId = selectedRaceId;
-    setMsg(null);
-    startTransition(async () => {
-      const res = await updateSubjectiveScore({ raceWeekendId, userId, field, value });
-      if (res.error || !res.score) {
-        setMsg({ text: res.error ?? "Score was not saved.", error: true });
-        return;
-      }
-      const saved = res.score;
-      setScores((prev) =>
-        prev.some((s) => s.id === saved.id)
-          ? prev.map((s) => (s.id === saved.id ? saved : s))
-          : [...prev, saved]
-      );
-    });
-  }
-
-  function ScoreBtns({
-    userId,
-    field,
-    value,
-  }: {
-    userId: string;
-    field: "surprise_correct" | "flop_correct" | "crazy_correct";
-    value: boolean | null;
-  }) {
-    return (
-      <div className="flex gap-1 mt-1">
-        <button
-          onClick={() => setScore(userId, field, true)}
-          disabled={pending}
-          className={`h-8 w-8 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 ${
-            value === true
-              ? "bg-green-500/30 text-green-300 border border-green-500/40"
-              : "bg-white/5 text-muted border border-white/10 hover:bg-green-500/10 hover:text-green-400"
-          }`}
-        >
-          ✓
-        </button>
-        <button
-          onClick={() => setScore(userId, field, false)}
-          disabled={pending}
-          className={`h-8 w-8 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 ${
-            value === false
-              ? "bg-red-500/20 text-red-300 border border-red-500/30"
-              : "bg-white/5 text-muted border border-white/10 hover:bg-red-500/10 hover:text-red-400"
-          }`}
-        >
-          ✗
-        </button>
-        <button
-          onClick={() => setScore(userId, field, null)}
-          disabled={pending}
-          className={`h-8 w-8 rounded-lg text-sm font-medium transition-colors disabled:opacity-60 ${
-            value === null
-              ? "bg-white/15 text-white border border-white/20"
-              : "bg-white/5 text-muted border border-white/10 hover:bg-white/10 hover:text-white"
-          }`}
-        >
-          ?
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div>
-      <SectionTitle>Score subjective categories</SectionTitle>
-      <p className="text-xs text-muted mb-4">
-        These categories are judged manually. Use ✓ / ✗ / ? to mark each player's answer as Correct, Incorrect, or Unset.
-        Scores update automatically.
-      </p>
-
-      {scoreableRaces.length === 0 ? (
-        <p className="text-sm text-muted">No locked race weekends with predictions yet.</p>
-      ) : (
-        <>
-          <select
-            value={selectedRaceId}
-            onChange={(e) => setSelectedRaceId(e.target.value)}
-            className="w-full sm:w-64 min-h-[44px] px-3 py-2 rounded-lg text-sm bg-background border border-white/10 text-white focus:border-accent focus:outline-none mb-4"
-          >
-            <option value="">Select a race…</option>
-            {scoreableRaces.map((r) => (
-              <option key={r.id} value={r.id}>
-                R{r.round} — {r.race_name}
-                {r.results_synced ? "" : " (results pending)"}
-              </option>
-            ))}
-          </select>
-
-          {msg && <Feedback msg={msg.text} isError={msg.error} />}
-
-          {selectedRaceId && racePredictions.length === 0 && (
-            <p className="text-sm text-muted mt-4">No predictions found for this race.</p>
-          )}
-
-          {racePredictions.length > 0 && (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-sm min-w-[520px]">
-                <thead>
-                  <tr className="text-xs text-muted uppercase tracking-widest border-b border-white/5">
-                    <th className="text-left pb-3 pr-4 font-semibold">Player</th>
-                    <th className="text-left pb-3 pr-4 font-semibold">Surprise</th>
-                    <th className="text-left pb-3 pr-4 font-semibold">Flop</th>
-                    <th className="text-left pb-3 pr-4 font-semibold">Wildcard</th>
-                    <th className="text-right pb-3 font-semibold">Pts</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {racePredictions.map((pred) => {
-                    const score = getScore(pred.user_id);
-                    const name = profileMap[pred.user_id] ?? "Unknown";
-                    return (
-                      <tr key={pred.user_id}>
-                        <td className="py-3 pr-4 text-white font-medium">{name}</td>
-
-                        <td className="py-3 pr-4">
-                          <div className="flex flex-col gap-1">
-                            <span className="font-mono text-xs text-muted">{pred.biggest_surprise}</span>
-                            <ScoreBtns userId={pred.user_id} field="surprise_correct" value={score?.surprise_correct ?? null} />
-                          </div>
-                        </td>
-
-                        <td className="py-3 pr-4">
-                          <div className="flex flex-col gap-1">
-                            <span className="font-mono text-xs text-muted">{pred.biggest_flop}</span>
-                            <ScoreBtns userId={pred.user_id} field="flop_correct" value={score?.flop_correct ?? null} />
-                          </div>
-                        </td>
-
-                        <td className="py-3 pr-4">
-                          <div className="flex flex-col gap-1">
-                            <span className="text-xs text-muted italic max-w-[200px] truncate">
-                              &ldquo;{pred.crazy_prediction}&rdquo;
-                            </span>
-                            <ScoreBtns userId={pred.user_id} field="crazy_correct" value={score?.crazy_correct ?? null} />
-                          </div>
-                        </td>
-
-                        <td className="py-3 text-right font-bold text-white tabular-nums">
-                          {score?.total_points ?? "—"}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
     </div>
   );
 }
@@ -1345,7 +1144,7 @@ export default function AdminClient({
           />
         )}
         {tab === "scoring" && (
-          <ScoringSection
+          <JudgePicks
             raceWeekends={raceWeekends}
             profiles={profiles}
             predictions={predictions}
