@@ -4,7 +4,9 @@ import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { CALENDAR_2026, SEASON } from "@/config/calendar";
 import { TEAMS } from "@/config/drivers";
-import type { Database } from "@/lib/supabase/database.types";
+import type { Database, Json } from "@/lib/supabase/database.types";
+import { getWeekendDriverMap, getTeamMap, type DriverMap, type TeamMap } from "@/lib/grid";
+import { fetchGridAndStatus, type ResultEntry } from "@/lib/jolpica";
 
 type AdminDb = ReturnType<typeof createAdminClient>;
 type DriverRow = Database["public"]["Tables"]["drivers"]["Row"];
@@ -282,6 +284,52 @@ export async function updateSubjectiveScore(data: {
   revalidatePath("/history");
   revalidatePath("/season");
   return { score };
+}
+
+/**
+ * Everything the Judge Picks view needs to show what happened in a race:
+ * stored results (race/sprint enriched with starting grid + status for older
+ * races) and the weekend's drivers/teams for names and colours.
+ */
+export async function getJudgingContext(raceWeekendId: string): Promise<{
+  error?: string;
+  qualifying?: ResultEntry[];
+  race?: ResultEntry[];
+  sprintQualifying?: ResultEntry[];
+  sprintRace?: ResultEntry[];
+  driverMap?: DriverMap;
+  teamMap?: TeamMap;
+}> {
+  const { error: authError } = await requireAdmin();
+  if (authError) return { error: authError };
+  const db = createAdminClient();
+
+  const [{ data: rw }, { data: stored }, driverMap, teamMap] = await Promise.all([
+    db.from("race_weekends").select("*").eq("id", raceWeekendId).maybeSingle(),
+    db.from("race_results").select("*").eq("race_weekend_id", raceWeekendId).maybeSingle(),
+    getWeekendDriverMap(raceWeekendId),
+    getTeamMap(),
+  ]);
+  if (!rw) return { error: "Race weekend not found." };
+
+  const asEntries = (j: Json | null | undefined) => (Array.isArray(j) ? (j as unknown as ResultEntry[]) : []);
+  let race = asEntries(stored?.race);
+  let sprintRace = asEntries(stored?.sprint_race);
+  const needsGrid = (l: ResultEntry[]) => l.length > 0 && !l.some((e) => e.grid !== undefined);
+  if (needsGrid(race) || needsGrid(sprintRace)) {
+    const extra = await fetchGridAndStatus(rw);
+    if (needsGrid(race)) race = race.map((e) => ({ ...e, ...extra.race.get(e.code) }));
+    if (needsGrid(sprintRace)) sprintRace = sprintRace.map((e) => ({ ...e, ...extra.sprint.get(e.code) }));
+  }
+
+  return {
+    qualifying: asEntries(stored?.qualifying),
+    race,
+    sprintQualifying: asEntries(stored?.sprint_qualifying),
+    sprintRace,
+    driverMap,
+    teamMap,
+  };
 }
 
 // ── grid: roster / teams / lineups ──────────────────────────────────────────────
