@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import Navbar from "@/components/Navbar";
-import { isSeasonOver, latestSeason } from "@/lib/season";
+import { isSeasonOver, seasonsOf } from "@/lib/season";
 
 export default async function AppLayout({
   children,
@@ -38,8 +38,8 @@ export default async function AppLayout({
   }
 
   const { data: races } = await supabase.from("race_weekends").select("season, race_start");
-  const season = latestSeason(races ?? []);
-  const seasonOver = season !== null && isSeasonOver(races ?? [], season);
+  // Once any season has finished, the Seasons page (recap + Hall of Fame) is worth linking.
+  const seasonOver = seasonsOf(races ?? []).some((s) => isSeasonOver(races ?? [], s));
 
   return (
     <div className="min-h-screen bg-background">

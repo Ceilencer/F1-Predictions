@@ -171,14 +171,14 @@ function WhitelistSection({
 
 // ── Race Weekends section ─────────────────────────────────────────────────────
 
-function RaceSection({ initial }: { initial: RaceWeekend[] }) {
+function RaceSection({ initial, season: calendarSeason }: { initial: RaceWeekend[]; season: number }) {
   const [races, setRaces] = useState(initial);
   // Pick up server-side changes (e.g. rounds shifted by a mid-season insert).
   useEffect(() => setRaces(initial), [initial]);
   const emptyForm = {
     race_name: "",
     round: "",
-    season: new Date().getFullYear().toString(),
+    season: calendarSeason.toString(),
     qualifying_deadline: "",
     race_start: "",
   };
@@ -266,8 +266,8 @@ function RaceSection({ initial }: { initial: RaceWeekend[] }) {
       } else {
         const base =
           res.created === 0
-            ? `All 2026 races updated (${res.updated} in DB).`
-            : `Seeded ${res.created} new race${res.created !== 1 ? "s" : ""} and updated ${res.updated} existing from the 2026 calendar.`;
+            ? `All ${calendarSeason} races updated (${res.updated} in DB).`
+            : `Seeded ${res.created} new race${res.created !== 1 ? "s" : ""} and updated ${res.updated} existing from the ${calendarSeason} calendar.`;
         const skipped = res.skipped?.length
           ? ` Skipped rounds held by a different race: ${res.skipped.join("; ")}.`
           : "";
@@ -283,7 +283,7 @@ function RaceSection({ initial }: { initial: RaceWeekend[] }) {
       {/* Seed from calendar */}
       <div className="bg-accent/10 border border-accent/20 rounded-xl p-4 mb-6 flex flex-col sm:flex-row sm:items-center gap-3">
         <div className="flex-1">
-          <p className="text-sm font-medium text-white">Seed 2026 season from calendar</p>
+          <p className="text-sm font-medium text-white">Seed {calendarSeason} season from calendar</p>
           <p className="text-xs text-muted mt-0.5">
             Creates any missing race weekends and refreshes session times for existing ones. Rounds held by a different race are left untouched. P What? positions are randomly assigned.
           </p>
@@ -358,7 +358,7 @@ function RaceSection({ initial }: { initial: RaceWeekend[] }) {
       {/* Race list */}
       <div className="space-y-2 mt-4">
         {races.length === 0 && <p className="text-sm text-muted">No races yet.</p>}
-        {[...races].sort((a, b) => b.round - a.round).map((r) => (
+        {[...races].sort((a, b) => b.season - a.season || b.round - a.round).map((r) => (
           <div key={r.id} className="bg-background/60 border border-white/5 rounded-xl p-4">
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -453,10 +453,10 @@ function ResultsSection({
   const now = Date.now();
   const past = raceWeekends
     .filter((r) => new Date(r.qualifying_deadline).getTime() <= now)
-    .sort((a, b) => b.round - a.round);
+    .sort((a, b) => b.season - a.season || b.round - a.round);
   const upcoming = raceWeekends
     .filter((r) => new Date(r.qualifying_deadline).getTime() > now)
-    .sort((a, b) => a.round - b.round)[0];
+    .sort((a, b) => a.season - b.season || a.round - b.round)[0];
 
   function sync(r: RaceWeekend) {
     setBusyId(r.id);
@@ -1030,10 +1030,10 @@ function LineupsSection({
           >
             <option value="">Select a race weekend…</option>
             {[...raceWeekends]
-              .sort((a, b) => a.round - b.round)
+              .sort((a, b) => a.season - b.season || a.round - b.round)
               .map((r) => (
                 <option key={r.id} value={r.id}>
-                  R{r.round} — {r.race_name}
+                  {r.season} R{r.round} — {r.race_name}
                 </option>
               ))}
           </select>
@@ -1132,7 +1132,7 @@ export default function AdminClient({
           <ResultsSection raceWeekends={raceWeekends} predictions={predictions} scores={scores} />
         )}
         {tab === "whitelist" && <WhitelistSection initial={whitelist} />}
-        {tab === "races" && <RaceSection initial={raceWeekends} />}
+        {tab === "races" && <RaceSection initial={raceWeekends} season={season} />}
         {tab === "lineups" && (
           <LineupsSection
             teams={teams}

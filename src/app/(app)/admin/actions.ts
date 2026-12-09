@@ -2,7 +2,7 @@
 
 import { createClient, createAdminClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
-import { CALENDAR_2026, SEASON } from "@/config/calendar";
+import { CALENDARS, SEASON } from "@/config/calendar";
 import { TEAMS } from "@/config/drivers";
 import type { Database, Json } from "@/lib/supabase/database.types";
 import { getWeekendDriverMap, getTeamMap, type DriverMap, type TeamMap } from "@/lib/grid";
@@ -184,16 +184,18 @@ export async function seedFromCalendar(): Promise<{
     .eq("season", SEASON);
 
   const existingMap = new Map((existing ?? []).map((r) => [r.round, r]));
+  const calendar = CALENDARS[SEASON] ?? [];
+  if (calendar.length === 0) return { error: `No calendar defined for ${SEASON}.` };
 
   // A round held by a different race (e.g. rounds shifted by a mid-season
   // addition) is skipped rather than overwritten with the wrong race.
-  const skipped = CALENDAR_2026.filter((r) => {
+  const skipped = calendar.filter((r) => {
     const ex = existingMap.get(r.round);
     return ex && ex.race_name !== r.race_name;
   }).map((r) => `R${r.round} ${r.race_name} (DB has ${existingMap.get(r.round)!.race_name})`);
 
   // Build upsert payload: new rows get a random position; existing rows keep theirs
-  const rows = CALENDAR_2026.filter((r) => {
+  const rows = calendar.filter((r) => {
     const ex = existingMap.get(r.round);
     return !ex || ex.race_name === r.race_name;
   }).map((r) => {
@@ -428,7 +430,7 @@ export async function seedGridFromConfig(): Promise<{
   if (drvErr) return { error: drvErr.message };
   const driverIdByCode = new Map((drivers ?? []).map((d) => [d.code, d.id]));
 
-  // 3. Season-default seats (2026)
+  // 3. Season-default seats (SEASON)
   const seatRows = TEAMS.flatMap((t) =>
     t.drivers.map((d, seatIdx) => ({
       season: SEASON,

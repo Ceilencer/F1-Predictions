@@ -8,7 +8,7 @@ import { createClient } from "@/lib/supabase/client";
 interface NavbarProps {
   displayName: string;
   isAdmin: boolean;
-  /** Adds a "Season Recap" link once the last race is done. */
+  /** Adds a "Seasons" link (recap + Hall of Fame) once a season is done. */
   seasonOver?: boolean;
 }
 
@@ -26,7 +26,7 @@ export default function Navbar({ displayName, isAdmin, seasonOver = false }: Nav
 
   const links = [
     ...NAV_LINKS,
-    ...(seasonOver ? [{ href: "/season", label: "Season Recap" }] : []),
+    ...(seasonOver ? [{ href: "/season", label: "Seasons" }] : []),
     ...(isAdmin ? [{ href: "/admin", label: "Admin" }] : []),
   ];
 

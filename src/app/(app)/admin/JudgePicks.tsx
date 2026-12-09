@@ -144,7 +144,7 @@ export default function JudgePicks({
     const now = Date.now();
     return raceWeekends
       .filter((r) => new Date(r.qualifying_deadline).getTime() <= now && predictions.some((p) => p.race_weekend_id === r.id))
-      .sort((a, b) => b.round - a.round);
+      .sort((a, b) => b.season - a.season || b.round - a.round);
   }, [raceWeekends, predictions]);
 
   const unjudged = (raceId: string) => {

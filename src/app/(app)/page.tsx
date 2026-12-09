@@ -4,7 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { getWeekendDriverMap, getTeamMap } from "@/lib/grid";
 import Countdown from "@/components/Countdown";
 import PredictionCard from "@/components/PredictionCard";
-import { computeSeasonSummary, isSeasonOver, latestSeason } from "@/lib/season";
+import { activeSeason, computeSeasonSummary, isSeasonOver } from "@/lib/season";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -83,8 +83,11 @@ export default async function DashboardPage() {
     supabase.from("predictions").select("user_id, race_weekend_id"),
   ]);
 
-  // End of season: show the champion banner on top of the dashboard.
-  const season = latestSeason(allRaces ?? []);
+  // Standings and the champion banner follow the active season: the one in
+  // progress, or (in the off-season) the one that just finished.
+  const season = activeSeason(allRaces ?? []);
+  const seasonRaceIds = new Set((allRaces ?? []).filter((r) => r.season === season).map((r) => r.id));
+  const seasonScores = (allScores ?? []).filter((s) => seasonRaceIds.has(s.race_weekend_id));
   const seasonSummary =
     season !== null && isSeasonOver(allRaces ?? [], season)
       ? computeSeasonSummary({
@@ -122,7 +125,7 @@ export default async function DashboardPage() {
   const leaderboard: LeaderboardEntry[] = (profiles ?? [])
     .map((p) => ({
       ...p,
-      totalPoints: (allScores ?? [])
+      totalPoints: seasonScores
         .filter((s) => s.user_id === p.id)
         .reduce((sum, s) => sum + (s.total_points ?? 0), 0),
     }))
@@ -194,7 +197,8 @@ export default async function DashboardPage() {
                       month: "short",
                       hour: "2-digit",
                       minute: "2-digit",
-                    })} CDT
+                      timeZoneName: "short",
+                    })}
                   </span>
                 </p>
                 <Countdown deadline={currentRace.qualifying_deadline} />
@@ -320,7 +324,7 @@ export default async function DashboardPage() {
       {/* ── Mini leaderboard ── */}
       <Card>
         <div className="flex items-center justify-between mb-4">
-          <SectionLabel>Season Standings</SectionLabel>
+          <SectionLabel>{season ?? ""} Season Standings</SectionLabel>
           <Link href="/leaderboard" className="text-xs text-accent hover:underline">
             Full table →
           </Link>

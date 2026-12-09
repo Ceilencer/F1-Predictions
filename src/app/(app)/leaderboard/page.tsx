@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { activeSeason, pickSeason, seasonsOf } from "@/lib/season";
+import SeasonTabs from "@/components/SeasonTabs";
 
 function RankBadge({ rank }: { rank: number }) {
   if (rank === 1)
@@ -27,7 +29,11 @@ function PointDot({ value }: { value: boolean | null }) {
   return <span className="w-2 h-2 rounded-full bg-white/5 inline-block" title="Not scored" />;
 }
 
-export default async function LeaderboardPage() {
+export default async function LeaderboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ season?: string | string[] }>;
+}) {
   const supabase = await createClient();
 
   const {
@@ -35,7 +41,7 @@ export default async function LeaderboardPage() {
   } = await supabase.auth.getUser();
   if (!user) redirect("/login");
 
-  const [{ data: profiles }, { data: allScores }, { data: races }] =
+  const [{ data: profiles }, { data: everyScore }, { data: allRaces }] =
     await Promise.all([
       supabase.from("profiles").select("*"),
       supabase.from("scores").select("*"),
@@ -44,6 +50,13 @@ export default async function LeaderboardPage() {
         .select("*")
         .order("round", { ascending: true }),
     ]);
+
+  // One season at a time (defaults to the one in progress / just finished).
+  const seasons = seasonsOf(allRaces ?? []);
+  const season = pickSeason((await searchParams).season, seasons, activeSeason(allRaces ?? []));
+  const races = (allRaces ?? []).filter((r) => r.season === season);
+  const raceIds = new Set(races.map((r) => r.id));
+  const allScores = (everyScore ?? []).filter((s) => raceIds.has(s.race_weekend_id));
 
   type Row = {
     id: string;
@@ -56,7 +69,7 @@ export default async function LeaderboardPage() {
 
   const leaderboard: Row[] = (profiles ?? [])
     .map((p) => {
-      const userScores = (allScores ?? []).filter((s) => s.user_id === p.id);
+      const userScores = allScores.filter((s) => s.user_id === p.id);
       const totalPoints = userScores.reduce(
         (sum, s) => sum + (s.total_points ?? 0),
         0
@@ -70,17 +83,22 @@ export default async function LeaderboardPage() {
     .sort((a, b) => b.totalPoints - a.totalPoints)
     .map((p, i) => ({ ...p, rank: i + 1 }));
 
-  const completedRaces = (races ?? []).filter((r) =>
-    (allScores ?? []).some((s) => s.race_weekend_id === r.id)
+  const completedRaces = races.filter((r) =>
+    allScores.some((s) => s.race_weekend_id === r.id)
   );
 
   return (
     <div>
-      <h1 className="text-2xl font-bold text-white mb-6">Season Standings</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+        <h1 className="text-2xl font-bold text-white">
+          {season ?? ""} Season Standings
+        </h1>
+        {season !== null && <SeasonTabs seasons={seasons} current={season} basePath="/leaderboard" />}
+      </div>
 
-      {leaderboard.length === 0 ? (
+      {completedRaces.length === 0 ? (
         <div className="bg-surface rounded-2xl border border-white/5 p-8 text-center">
-          <p className="text-muted">No scores yet. Check back after the first race weekend.</p>
+          <p className="text-muted">No scores yet this season. Check back after the first race weekend.</p>
         </div>
       ) : (
         <div className="bg-surface rounded-2xl border border-white/5 overflow-hidden">
