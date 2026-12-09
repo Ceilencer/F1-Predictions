@@ -32,7 +32,7 @@ export default async function AdminPage() {
     { data: weekendDrivers },
   ] = await Promise.all([
     supabase.from("whitelisted_emails").select("*").order("created_at", { ascending: false }),
-    supabase.from("race_weekends").select("*").order("round", { ascending: false }),
+    supabase.from("race_weekends").select("*").order("season", { ascending: false }).order("round", { ascending: false }),
     supabase.from("profiles").select("*"),
     supabase.from("predictions").select("*"),
     supabase.from("scores").select("*"),
@@ -48,7 +48,7 @@ export default async function AdminPage() {
   const raceToSync =
     (raceWeekends ?? [])
       .filter((r) => !r.results_synced && r.qualifying_deadline < now)
-      .sort((a, b) => a.round - b.round)[0] ?? null;
+      .sort((a, b) => a.season - b.season || a.round - b.round)[0] ?? null;
 
   return (
     <div>

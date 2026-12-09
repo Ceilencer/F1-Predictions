@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
+import { Fragment } from "react";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function HistoryPage() {
@@ -11,7 +12,7 @@ export default async function HistoryPage() {
   if (!user) redirect("/login");
 
   const [{ data: races }, { data: reveals }, { data: results }] = await Promise.all([
-    supabase.from("race_weekends").select("*").order("round", { ascending: false }),
+    supabase.from("race_weekends").select("*").order("season", { ascending: false }).order("round", { ascending: false }),
     supabase.from("race_reveals").select("race_weekend_id").eq("user_id", user.id),
     supabase.from("race_results").select("race_weekend_id"),
   ]);
@@ -21,6 +22,7 @@ export default async function HistoryPage() {
   const past = (races ?? []).filter(
     (r) => new Date(r.qualifying_deadline) < new Date()
   );
+  const seasonCount = new Set((races ?? []).map((r) => r.season)).size;
   const upcoming = (races ?? []).filter(
     (r) => new Date(r.qualifying_deadline) >= new Date()
   );
@@ -39,9 +41,12 @@ export default async function HistoryPage() {
         <section className="mb-8">
           <p className="text-xs font-semibold text-muted uppercase tracking-widest mb-3">Completed</p>
           <div className="space-y-2">
-            {past.map((r) => (
+            {past.map((r, i) => (
+              <Fragment key={r.id}>
+              {(i === 0 || past[i - 1].season !== r.season) && seasonCount > 1 && (
+                <p className={`text-sm font-bold text-white/70 ${i === 0 ? "" : "pt-4"}`}>{r.season} season</p>
+              )}
               <Link
-                key={r.id}
                 href={`/history/${r.id}`}
                 className="
                   bg-surface rounded-xl border border-white/5 px-4 py-3
@@ -87,6 +92,7 @@ export default async function HistoryPage() {
                   </svg>
                 </div>
               </Link>
+              </Fragment>
             ))}
           </div>
         </section>

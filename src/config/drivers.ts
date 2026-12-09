@@ -1,6 +1,6 @@
 /**
  * ============================================================
- * F1 Predictions — 2026 Driver & Team Configuration
+ * F1 Predictions — Driver & Team Configuration (2027 grid)
  * ============================================================
  *
  * This file is the ONE-TIME SEED for the driver/team grid.
@@ -16,7 +16,8 @@
  * you want to change that initial seed payload.
  * ============================================================
  *
- * NOTE — 2026 grid accuracy:
+ * NOTE — grid accuracy (updated for 2027: same 22 drivers as the end of 2026,
+ * Câmara replaced Ocon at Haas, Norris back to #4 after Antonelli's 2026 title):
  * This file was compiled from information available at project setup.
  * Mid-season driver changes are common in F1 — update this file and
  * swap the relevant asset in public/teams/ as needed.
@@ -50,7 +51,7 @@ export interface Team {
 }
 
 /**
- * 2026 F1 grid — 11 constructors, 22 drivers.
+ * 2027 F1 grid — 11 constructors, 22 drivers.
  *
  * The PRD mentions 11 teams / 22 drivers. If a new constructor (e.g. Andretti
  * Cadillac) joins the grid for 2026, add them here as an additional entry.
@@ -147,8 +148,8 @@ export const TEAMS: Team[] = [
     logoPath: "/teams/2025haaslogowhite.avif",
     colour: "#B6BABD",
     drivers: [
-      { name: "Esteban Ocon",   code: "OCO", nationality: "French",  number: 31, photoPath: "/drivers/2026haasestoco01right.avif" },
-      { name: "Oliver Bearman", code: "BEA", nationality: "British", number: 87, photoPath: "/drivers/2026haasolibea01right.avif" },
+      { name: "Rafael Câmara",  code: "CAM", nationality: "Brazilian", number: 51, photoPath: "https://media.formula1.com/image/upload/c_lfill,w_440/q_auto/v1740000001/common/f1/2026/haas/rafcam01/2026haasrafcam01right.webp" },
+      { name: "Oliver Bearman", code: "BEA", nationality: "British",   number: 87, photoPath: "/drivers/2026haasolibea01right.avif" },
     ],
   },
 

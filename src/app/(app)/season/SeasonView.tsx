@@ -1,6 +1,14 @@
 import Link from "next/link";
 import Image from "next/image";
 import type { SeasonSummary, Standing } from "@/lib/season";
+import SeasonTabs from "@/components/SeasonTabs";
+
+export interface HallOfFameEntry {
+  season: number;
+  champions: string[];
+  points: number;
+  runnerUp: string | null;
+}
 
 // ── bits ─────────────────────────────────────────────────────────────────────
 
@@ -63,10 +71,14 @@ export default function SeasonView({
   summary,
   over,
   userId,
+  seasons,
+  hallOfFame,
 }: {
   summary: SeasonSummary;
   over: boolean;
   userId: string;
+  seasons: number[];
+  hallOfFame: HallOfFameEntry[];
 }) {
   const { season, standings, champions, awards } = summary;
   const champ = champions[0];
@@ -80,6 +92,8 @@ export default function SeasonView({
 
   return (
     <div className="space-y-6">
+      <SeasonTabs seasons={seasons} current={season} basePath="/season" />
+
       {/* ── Hero ── */}
       <div className="relative overflow-hidden rounded-2xl border border-yellow-400/20 bg-gradient-to-br from-accent/30 via-surface to-yellow-500/10 p-6 sm:p-8">
         <div className="absolute inset-0 opacity-[0.07] pointer-events-none bg-[repeating-conic-gradient(#fff_0_25%,transparent_0_50%)] bg-[length:28px_28px]" />
@@ -186,7 +200,7 @@ export default function SeasonView({
             <p className="text-xs font-semibold text-muted uppercase tracking-widest">
               {over ? "Final standings" : "Standings"}
             </p>
-            <Link href="/leaderboard" className="text-xs text-accent hover:underline">
+            <Link href={`/leaderboard?season=${season}`} className="text-xs text-accent hover:underline">
               Race-by-race →
             </Link>
           </div>
@@ -239,6 +253,31 @@ export default function SeasonView({
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* ── Hall of Fame ── */}
+      {hallOfFame.length > 0 && (
+        <div className="bg-surface rounded-2xl border border-yellow-400/20 p-5">
+          <p className="text-xs font-semibold text-yellow-400 uppercase tracking-widest mb-3">🏆 Hall of Fame</p>
+          <div className="divide-y divide-white/5">
+            {hallOfFame.map((h) => (
+              <Link
+                key={h.season}
+                href={`/season?season=${h.season}`}
+                className="flex items-center gap-4 py-3 group"
+              >
+                <span className="text-lg font-extrabold text-white/40 tabular-nums w-14">{h.season}</span>
+                <div className="flex-1 min-w-0">
+                  <p className="text-base font-bold text-white truncate group-hover:text-accent transition-colors">
+                    {h.champions.join(" & ")}
+                  </p>
+                  {h.runnerUp && <p className="text-xs text-muted truncate">Runner-up: {h.runnerUp}</p>}
+                </div>
+                <span className="text-sm font-bold text-accent tabular-nums">{h.points} pts</span>
+              </Link>
+            ))}
           </div>
         </div>
       )}

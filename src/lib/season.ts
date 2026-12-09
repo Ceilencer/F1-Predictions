@@ -18,6 +18,31 @@ export function latestSeason(races: Pick<Race, "season">[]): number | null {
   return races.length ? Math.max(...races.map((r) => r.season)) : null;
 }
 
+/** Every season with race weekends, newest first. */
+export function seasonsOf(races: Pick<Race, "season">[]): number[] {
+  return [...new Set(races.map((r) => r.season))].sort((a, b) => b - a);
+}
+
+/**
+ * The season the app is "in": the newest season whose first weekend has
+ * locked. Before a new season's first lock (the off-season, once the next
+ * calendar is seeded) this stays on the season that just finished, so its
+ * final standings and champion keep showing. Falls back to the newest season.
+ */
+export function activeSeason(
+  races: Pick<Race, "season" | "qualifying_deadline">[],
+  now = Date.now()
+): number | null {
+  const started = races.filter((r) => new Date(r.qualifying_deadline).getTime() <= now);
+  return latestSeason(started) ?? latestSeason(races);
+}
+
+/** Read a `?season=` value, accepting only seasons that exist. */
+export function pickSeason(param: string | string[] | undefined, seasons: number[], fallback: number | null) {
+  const n = Number(Array.isArray(param) ? param[0] : param);
+  return seasons.includes(n) ? n : fallback;
+}
+
 /** True once every race of the season has started (plus a few hours to finish). */
 export function isSeasonOver(races: Pick<Race, "season" | "race_start">[], season: number, now = Date.now()) {
   const starts = races
